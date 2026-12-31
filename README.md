@@ -60,7 +60,7 @@ docker compose -p microservice-qa-demo down
 
 The smoke runs from the gateway container using actual service DNS. The manifests were parsed as YAML and checked with ten local structural assertions ([static evidence](evidence/deployment-static.json)); this is not Docker/cluster validation. The smoke script itself was **verified against local standalone subprocesses** with six passed checks and ten HTTP calls; this is [local-smoke.json](evidence/local-smoke.json), **not a Docker execution result**. [Hosted CI run 53056178211](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53056178211) completed successfully for both standalone runtimes and actual Compose. The separate [Docker smoke artifact](evidence/hosted-compose-53056178211.json) records 6/6 checks and 10 actual HTTP calls from the gateway container over service DNS; it is not the full 225-case matrix inside containers.
 
-## Kubernetes learning manifests (prepared, not executed)
+## Kubernetes learning deployment (hosted disposable smoke executed)
 
 [deploy/kubernetes.yaml](deploy/kubernetes.yaml) defines a dedicated namespace, single-replica deployments and ClusterIP services, separate disposable emptyDir state, liveness and readiness probes. Local kubectl/kind are unavailable. The manifests are not a production deployment and require an isolated disposable kind cluster and loaded local image. Example setup only:
 
@@ -75,7 +75,7 @@ kubectl --context kind-microservice-qa-demo -n microservice-quality-lab rollout 
 kubectl --context kind-microservice-qa-demo -n microservice-quality-lab exec deployment/gateway -- python -m deploy.compose_smoke
 ```
 
-These commands were not run. They are intended solely for the named disposable cluster, not any workplace Kubernetes context. No claim of prior professional Kubernetes operation. A manual-only hosted kind smoke workflow is prepared to execute the same six checks in an isolated ephemeral standard Linux runner; no Kubernetes pass is claimed before the actual artifact.
+These commands were not run on the local Mac. A separate [hosted kind smoke 53056401874](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53056401874) actually created an isolated disposable cluster, loaded the synthetic image, observed all three deployments ready and ran 6/6 in-pod DNS/HTTP checks (10 client steps) before deleting that cluster. [Ready evidence](evidence/hosted-kind-53056401874-ready.txt) · [Actual smoke artifact](evidence/hosted-kind-53056401874.json). This is a narrow learning smoke, not a full 225-case cluster matrix, production deployment, or prior professional Kubernetes operation.
 
 ## Evidence and limitations
 
@@ -83,4 +83,4 @@ These commands were not run. They are intended solely for the named disposable c
 - [Python 3.14 rerun](evidence/report-python314.json) · [JUnit](evidence/junit-python314.xml)
 - [Local smoke script evidence](evidence/local-smoke.json)
 
-The synthetic coordinator is single-process and serializes writes with an in-process lock. The tests explicitly validate controlled compensation/failure cases, not an atomic distributed transaction. Abrupt crash between reservation and order commit, prolonged inventory outage during compensation and multi-replica races require durable saga/reconciliation/outbox, retry policies and production-grade storage/authentication. An unreconciled dependency returns RECOVERY_REQUIRED, not false success. No production privacy, performance, durability or deployment certification. The Docker Compose smoke is verified by the linked hosted artifact. Kubernetes remains prepared until its own actual hosted proof exists.
+The synthetic coordinator is single-process and serializes writes with an in-process lock. The tests explicitly validate controlled compensation/failure cases, not an atomic distributed transaction. Abrupt crash between reservation and order commit, prolonged inventory outage during compensation and multi-replica races require durable saga/reconciliation/outbox, retry policies and production-grade storage/authentication. An unreconciled dependency returns RECOVERY_REQUIRED, not false success. No production privacy, performance, durability or deployment certification. Separate narrow Docker Compose and disposable kind Kubernetes smokes are verified by their linked hosted artifacts. The full 225-case suite is a standalone loopback integration matrix, not a container or cluster matrix.
