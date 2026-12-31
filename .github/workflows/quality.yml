@@ -1,0 +1,51 @@
+name: Microservice quality lab
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  isolated-http:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.14','3.15']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python run.py --output runs/ci
+      - run: python render_report.py runs/ci/report.json --output runs/ci/index.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: microservice-http-${{ matrix.python-version }}
+          path: runs/ci/
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose configuration
+        run: docker compose -p microservice-ci config --quiet
+      - name: Build and start dedicated container lab
+        run: docker compose -p microservice-ci up --build -d --wait
+      - name: Smoke from gateway container
+        run: |
+          set -o pipefail
+          mkdir -p runs/compose
+          docker compose -p microservice-ci exec -T gateway python -m deploy.compose_smoke | tee runs/compose/smoke.json
+        shell: bash
+      - name: Capture service logs
+        if: always()
+        run: |
+          mkdir -p runs/compose
+          docker compose -p microservice-ci logs --no-color > runs/compose/services.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: microservice-compose-smoke
+          path: runs/compose/
+      - name: Clean isolated CI fixture
+        if: always()
+        run: docker compose -p microservice-ci down -v

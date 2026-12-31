@@ -1,0 +1,7 @@
+.git
+runs
+evidence
+fixtures
+tests
+__pycache__
+*.sqlite*

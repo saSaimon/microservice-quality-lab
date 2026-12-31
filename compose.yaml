@@ -1,0 +1,48 @@
+services:
+  inventory:
+    build: .
+    image: microservice-quality-lab:local
+    command: ["python", "-m", "services.inventory", "--host", "0.0.0.0", "--port", "8851", "--db", "/data/inventory.sqlite"]
+    volumes:
+      - inventory-data:/data
+    networks: [quality-lab]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8851/ready', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  order:
+    build: .
+    image: microservice-quality-lab:local
+    command: ["python", "-m", "services.orders", "--host", "0.0.0.0", "--port", "8852", "--db", "/data/orders.sqlite", "--dependency", "http://inventory:8851"]
+    depends_on:
+      inventory:
+        condition: service_healthy
+    volumes:
+      - order-data:/data
+    networks: [quality-lab]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8852/ready', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  gateway:
+    build: .
+    image: microservice-quality-lab:local
+    command: ["python", "-m", "services.gateway", "--host", "0.0.0.0", "--port", "8853", "--dependency", "http://order:8852"]
+    depends_on:
+      order:
+        condition: service_healthy
+    networks: [quality-lab]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8853/ready', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    # Use compose exec for smoke. No host ports or external targets are published.
+networks:
+  quality-lab:
+    internal: true
+volumes:
+  inventory-data:
+  order-data:
