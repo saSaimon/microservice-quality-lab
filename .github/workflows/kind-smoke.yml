@@ -1,0 +1,65 @@
+name: Disposable Kubernetes learning smoke (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: microservice-kind-learning
+  cancel-in-progress: false
+jobs:
+  kind-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned official kind binary and verify digest
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/kind-bin"
+          curl -fsSL https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 -o "$RUNNER_TEMP/kind-bin/kind"
+          echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind' | (cd "$RUNNER_TEMP/kind-bin" && sha256sum --check)
+          chmod +x "$RUNNER_TEMP/kind-bin/kind"
+          echo "$RUNNER_TEMP/kind-bin" >> "$GITHUB_PATH"
+      - name: Build only the synthetic service image
+        run: docker build -t microservice-quality-lab:local .
+      - name: Create isolated kind cluster with private per-job kubeconfig
+        shell: bash
+        run: |
+          export KUBECONFIG="$RUNNER_TEMP/microservice-kind-kubeconfig"
+          kind create cluster --name microservice-qa-ci --wait 120s --kubeconfig "$KUBECONFIG"
+          kind load docker-image microservice-quality-lab:local --name microservice-qa-ci
+      - name: Deploy fixture and wait for all readiness gates
+        shell: bash
+        run: |
+          export KUBECONFIG="$RUNNER_TEMP/microservice-kind-kubeconfig"
+          mkdir -p runs/kind
+          test "$(kubectl config current-context)" = kind-microservice-qa-ci
+          kubectl --context kind-microservice-qa-ci apply -f deploy/kubernetes.yaml
+          for svc in inventory order gateway; do kubectl --context kind-microservice-qa-ci -n microservice-quality-lab rollout status deployment/$svc --timeout=120s; done
+          kubectl --context kind-microservice-qa-ci -n microservice-quality-lab get deployments,pods,services -o wide | tee runs/kind/ready.txt
+      - name: Actual service DNS and HTTP smoke inside gateway pod
+        shell: bash
+        run: |
+          set -o pipefail
+          export KUBECONFIG="$RUNNER_TEMP/microservice-kind-kubeconfig"
+          kubectl --context kind-microservice-qa-ci -n microservice-quality-lab exec deployment/gateway -- python -m deploy.compose_smoke | tee runs/kind/smoke.json
+          python3 -c 'import json; d=json.load(open("runs/kind/smoke.json")); assert d["gate"]=="PASS" and len(d["checks"])==6 and all(d["checks"].values()) and len(d["trace"])==10'
+      - name: Capture synthetic fixture evidence
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p runs/kind
+          export KUBECONFIG="$RUNNER_TEMP/microservice-kind-kubeconfig"
+          if test -f "$KUBECONFIG"; then
+            kubectl --context kind-microservice-qa-ci -n microservice-quality-lab get pods,services -o wide > runs/kind/final-state.txt 2>&1 || true
+            for svc in inventory order gateway; do kubectl --context kind-microservice-qa-ci -n microservice-quality-lab logs deployment/$svc > runs/kind/$svc.log 2>&1 || true; done
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-kind-smoke-evidence
+          path: runs/kind/
+          retention-days: 3
+      - name: Delete only this disposable hosted cluster
+        if: always()
+        run: kind delete cluster --name microservice-qa-ci

@@ -46,7 +46,7 @@ Actual dependency tests intentionally stop inventory/order subprocesses, verify 
 
 See [contracts.md](contracts.md). Fictional bearer tokens permit alpha/beta manager/viewer; manager can create/cancel and both roles can read only their tenant. Gateway enforces role, order service scopes tenant, and internal endpoints require the demo-only header. No real security mechanism is claimed.
 
-## Docker Compose learning deployment (prepared, not yet executed)
+## Docker Compose learning deployment (hosted smoke executed)
 
 Docker CLI is unavailable on the local machine used for the measured standalone matrix. The [compose.yaml](compose.yaml) defines three containers, health checks, dedicated internal network, independent named SQLite volumes, no published host ports and no real secrets. [Dockerfile](Dockerfile) contains only synthetic service code and smoke tooling.
 
@@ -58,7 +58,7 @@ docker compose -p microservice-qa-demo exec -T gateway python -m deploy.compose_
 docker compose -p microservice-qa-demo down
 ```
 
-The smoke runs from the gateway container using actual service DNS. The manifests were parsed as YAML and checked with ten local structural assertions ([static evidence](evidence/deployment-static.json)); this is not Docker/cluster validation. The smoke script itself was **verified against local standalone subprocesses** with six passed checks and ten HTTP calls; this is [local-smoke.json](evidence/local-smoke.json), **not a Docker execution result**. CI defines a standard hosted Ubuntu Compose smoke and full standalone matrix, but hosted evidence is not claimed until the workflow runs.
+The smoke runs from the gateway container using actual service DNS. The manifests were parsed as YAML and checked with ten local structural assertions ([static evidence](evidence/deployment-static.json)); this is not Docker/cluster validation. The smoke script itself was **verified against local standalone subprocesses** with six passed checks and ten HTTP calls; this is [local-smoke.json](evidence/local-smoke.json), **not a Docker execution result**. [Hosted CI run 53056178211](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53056178211) completed successfully for both standalone runtimes and actual Compose. The separate [Docker smoke artifact](evidence/hosted-compose-53056178211.json) records 6/6 checks and 10 actual HTTP calls from the gateway container over service DNS; it is not the full 225-case matrix inside containers.
 
 ## Kubernetes learning manifests (prepared, not executed)
 
@@ -75,7 +75,7 @@ kubectl --context kind-microservice-qa-demo -n microservice-quality-lab rollout 
 kubectl --context kind-microservice-qa-demo -n microservice-quality-lab exec deployment/gateway -- python -m deploy.compose_smoke
 ```
 
-These commands were not run. They are intended solely for the named disposable cluster, not any workplace Kubernetes context. No claim of prior professional Kubernetes operation.
+These commands were not run. They are intended solely for the named disposable cluster, not any workplace Kubernetes context. No claim of prior professional Kubernetes operation. A manual-only hosted kind smoke workflow is prepared to execute the same six checks in an isolated ephemeral standard Linux runner; no Kubernetes pass is claimed before the actual artifact.
 
 ## Evidence and limitations
 
@@ -83,4 +83,4 @@ These commands were not run. They are intended solely for the named disposable c
 - [Python 3.14 rerun](evidence/report-python314.json) · [JUnit](evidence/junit-python314.xml)
 - [Local smoke script evidence](evidence/local-smoke.json)
 
-The synthetic coordinator is single-process and serializes writes with an in-process lock. The tests explicitly validate controlled compensation/failure cases, not an atomic distributed transaction. Abrupt crash between reservation and order commit, prolonged inventory outage during compensation and multi-replica races require durable saga/reconciliation/outbox, retry policies and production-grade storage/authentication. An unreconciled dependency returns RECOVERY_REQUIRED, not false success. No production privacy, performance, durability or deployment certification. Container/Kubernetes manifests and CI workflows remain prepared until actual hosted proof exists.
+The synthetic coordinator is single-process and serializes writes with an in-process lock. The tests explicitly validate controlled compensation/failure cases, not an atomic distributed transaction. Abrupt crash between reservation and order commit, prolonged inventory outage during compensation and multi-replica races require durable saga/reconciliation/outbox, retry policies and production-grade storage/authentication. An unreconciled dependency returns RECOVERY_REQUIRED, not false success. No production privacy, performance, durability or deployment certification. The Docker Compose smoke is verified by the linked hosted artifact. Kubernetes remains prepared until its own actual hosted proof exists.
