@@ -105,3 +105,7 @@ The synthetic coordinator is single-process and serializes writes with an in-pro
 
 - [Docker Compose 53061053755](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53061053755): 217/217 deployment-compatible IDs, 432 HTTP calls, all invariants true. [Verified artifact](evidence/hosted-compose-full-53061053755/). The eight standalone-only fault mutations remain excluded.
 - [Disposable kind 53061054014](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53061054014): 216/217, MSQ-213 not yet ready after dependency restart. [Original failed artifact](evidence/hosted-kind-full-53061054014/) and [diagnosis](evidence/kind-readiness-diagnosis.md). Bounded end-to-end readiness polling correction locally verified; new hosted proof pending.
+
+### Actual corrected readiness retest
+
+Both complete 217-case deployment matrices passed on corrected source ed0e9d9: [Compose 53068528680](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53068528680), 432 HTTP steps; [kind 53068529273](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53068529273), 434 steps. In MSQ-213 the restarted kind dependency left gateway readiness at 503 twice, then 200 READY; one subsequent POST returned 201 and independent state was reconciled. Prior failed run remains preserved. [Compose retest evidence](evidence/hosted-compose-recovery-53068528680/) · [kind retest evidence](evidence/hosted-kind-recovery-53068529273/). No production claim.
