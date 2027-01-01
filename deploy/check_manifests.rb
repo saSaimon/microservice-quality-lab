@@ -42,7 +42,9 @@ end
 steps = workflow.fetch("jobs").fetch("compose-integration").fetch("steps")
 commands = steps.map { |s| s["run"] }.compact.join("\n")
 checks["hosted_compose_smoke_command"] = commands.include?('docker compose -p "$PROJECT" up --build -d --wait') &&
-  commands.include?('docker compose -p "$PROJECT" exec -T gateway python -m deploy.compose_smoke') &&
+  commands.include?('docker compose -p "$PROJECT-smoke" up -d --wait') &&
+  commands.include?('docker compose -p "$PROJECT-smoke" exec -T gateway python -m deploy.compose_smoke') &&
+  commands.include?('docker compose -p "$PROJECT-smoke" down -v') &&
   commands.include?('docker compose -p "$PROJECT" down -v') && commands.include?('run_deployment.py --mode compose')
 kcommands=workflow.fetch("jobs").fetch("kind-integration").fetch("steps").map { |x| x["run"] }.compact.join("\n")
 checks["hosted_kind_matrix_and_cleanup"] = kcommands.include?('kind create cluster --name "$CLUSTER"') && kcommands.include?('run_deployment.py --mode kind') && kcommands.include?('kind delete cluster --name "$CLUSTER"')
