@@ -18,6 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - run: python -m unittest discover -s tests -p test_recovery_readiness.py
       - run: python run.py --output runs/ci
       - run: python render_report.py runs/ci/report.json --output runs/ci/index.html
       - uses: actions/upload-artifact@v4

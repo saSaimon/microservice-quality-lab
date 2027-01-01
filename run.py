@@ -121,6 +121,16 @@ def scenario(cluster,case):
         steps.append({"expected":s,"actual":result,"actual_delta":changed(before,actual),"expected_delta":changed(before,expected)})
     return {"steps":steps,"final_delta":changed(before,snapshot(cluster))},checks,len(steps)
 
+def wait_for_gateway_ready(probe,timeout=30,interval=.5,now=time.monotonic,pause=time.sleep):
+    """Poll real end-to-end readiness; never repeat the actual write on transient 503."""
+    deadline=now()+timeout;observations=[]
+    while True:
+        observed=probe();observations.append(observed)
+        if observed["status"]==200 and observed["body"]=={"code":"READY"}:
+            return True,observations
+        remaining=deadline-now()
+        if remaining<=0:return False,observations
+        pause(min(interval,remaining))
 def recovery(cluster,case):
     dep=case["dependency"];before=snapshot(cluster);trace=[]
     cluster.stop(dep)
@@ -129,13 +139,20 @@ def recovery(cluster,case):
         trace.append(request(cluster,"gateway","POST","/orders","alpha-manager",{"sku":"LAMP","quantity":1,"customer":"Recovery"},case["id"]))
     finally:cluster.start(dep)
     unchanged=snapshot(cluster)==before
-    trace.append(request(cluster,"gateway","GET","/ready",None))
-    trace.append(request(cluster,"gateway","POST","/orders","alpha-manager",{"sku":"LAMP","quantity":1,"customer":"Recovery"},case["id"]))
+    # A recovered inventory pod does not imply the order Service endpoint has
+    # rejoined readiness yet. Wait for the *gateway* end-to-end contract.
+    ready,polls=wait_for_gateway_ready(lambda:request(cluster,"gateway","GET","/ready",None))
+    trace.extend(polls)
+    retry=None
+    if ready:
+        retry=request(cluster,"gateway","POST","/orders","alpha-manager",{"sku":"LAMP","quantity":1,"customer":"Recovery"},case["id"])
+        trace.append(retry)
     actual=snapshot(cluster);expected=copy.deepcopy(before)
     apply_effect(expected,{"type":"create","tenant":"alpha","key":case["id"],"sku":"LAMP","qty":1,"customer":"Recovery"})
-    checks={"not_ready_while_down":trace[0]["status"]==503,"no_false_success":trace[1]["status"]==503,"no_write_when_down":unchanged,"ready_after_restart":trace[2]["status"]==200,"retry_created":trace[3]["status"]==201,"recovered_state":actual==expected}
+    checks={"not_ready_while_down":trace[0]["status"]==503,"no_false_success":trace[1]["status"]==503,"no_write_when_down":unchanged,
+            "ready_after_restart":ready,"retry_created":retry is not None and retry["status"]==201,"recovered_state":actual==expected}
     checks.update(invariant(actual))
-    return {"trace":trace,"final_delta":changed(before,actual)},checks,len(trace)
+    return {"trace":trace,"readiness_poll_count":len(polls),"readiness_budget_seconds":30,"retry_attempted":retry is not None,"final_delta":changed(before,actual)},checks,len(trace)
 def concurrent_case(cluster,case):
     before=snapshot(cluster);cid=case["id"];expected=copy.deepcopy(before);trace=[]
     if case["mode"]=="same_key":

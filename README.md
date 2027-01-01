@@ -100,3 +100,8 @@ python3.15 run_deployment.py --mode local-bridge --output runs/bridge
 - [Local smoke script evidence](evidence/local-smoke.json)
 
 The synthetic coordinator is single-process and serializes writes with an in-process lock. The tests explicitly validate controlled compensation/failure cases, not an atomic distributed transaction. Abrupt crash between reservation and order commit, prolonged inventory outage during compensation and multi-replica races require durable saga/reconciliation/outbox, retry policies and production-grade storage/authentication. An unreconciled dependency returns RECOVERY_REQUIRED, not false success. No production privacy, performance, durability or deployment certification. Separate narrow Docker Compose and disposable kind Kubernetes smokes are verified by their linked hosted artifacts. The full 225-case suite is a standalone loopback integration matrix, not a container or cluster matrix.
+
+## Actual hosted deployment matrix execution
+
+- [Docker Compose 53061053755](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53061053755): 217/217 deployment-compatible IDs, 432 HTTP calls, all invariants true. [Verified artifact](evidence/hosted-compose-full-53061053755/). The eight standalone-only fault mutations remain excluded.
+- [Disposable kind 53061054014](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53061054014): 216/217, MSQ-213 not yet ready after dependency restart. [Original failed artifact](evidence/hosted-kind-full-53061054014/) and [diagnosis](evidence/kind-readiness-diagnosis.md). Bounded end-to-end readiness polling correction locally verified; new hosted proof pending.
