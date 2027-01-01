@@ -1,9 +1,13 @@
 name: Microservice quality lab
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   isolated-http:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -21,31 +25,106 @@ jobs:
         with:
           name: microservice-http-${{ matrix.python-version }}
           path: runs/ci/
-  compose-smoke:
+  compose-integration:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
+    env:
+      PROJECT: microservice-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
       - name: Validate Docker Compose configuration
-        run: docker compose -p microservice-ci config --quiet
+        run: docker compose -p "$PROJECT" config --quiet
       - name: Build and start dedicated container lab
-        run: docker compose -p microservice-ci up --build -d --wait
-      - name: Smoke from gateway container
+        run: docker compose -p "$PROJECT" up --build -d --wait
+      - name: Full deployment-compatible integration matrix (217 case IDs)
+        run: python run_deployment.py --mode compose --project "$PROJECT" --output runs/compose-matrix
+      - name: Render matrix evidence
+        if: always()
+        run: |
+          if test -f runs/compose-matrix/report.json; then python render_report.py runs/compose-matrix/report.json --output runs/compose-matrix/index.html; fi
+      - name: Independent gateway smoke
+        if: always()
+        shell: bash
         run: |
           set -o pipefail
-          mkdir -p runs/compose
-          docker compose -p microservice-ci exec -T gateway python -m deploy.compose_smoke | tee runs/compose/smoke.json
-        shell: bash
+          mkdir -p runs/compose-matrix
+          docker compose -p "$PROJECT-smoke" up -d --wait
+          docker compose -p "$PROJECT-smoke" exec -T gateway python -m deploy.compose_smoke | tee runs/compose-matrix/smoke.json
       - name: Capture service logs
         if: always()
         run: |
-          mkdir -p runs/compose
-          docker compose -p microservice-ci logs --no-color > runs/compose/services.log
+          mkdir -p runs/compose-matrix
+          docker compose -p "$PROJECT" logs --no-color > runs/compose-matrix/services.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: microservice-compose-smoke
-          path: runs/compose/
+          name: microservice-compose-integration
+          path: runs/compose-matrix/
       - name: Clean isolated CI fixture
         if: always()
-        run: docker compose -p microservice-ci down -v
+        run: |
+          docker compose -p "$PROJECT" down -v
+          docker compose -p "$PROJECT-smoke" down -v
+  kind-integration:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLUSTER: microservice-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install pinned official kind binary and verify digest
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/kind-bin"
+          curl -fsSL https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 -o "$RUNNER_TEMP/kind-bin/kind"
+          echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind' | (cd "$RUNNER_TEMP/kind-bin" && sha256sum --check)
+          chmod +x "$RUNNER_TEMP/kind-bin/kind"
+          echo "$RUNNER_TEMP/kind-bin" >> "$GITHUB_PATH"
+          echo "KUBECONFIG=$RUNNER_TEMP/microservice-kind-full-kubeconfig" >> "$GITHUB_ENV"
+      - name: Create dedicated kind cluster with private per-job configuration
+        run: |
+          command -v kubectl
+          kind create cluster --name "$CLUSTER" --wait 180s --kubeconfig "$KUBECONFIG"
+          test "$(kubectl config current-context)" = "kind-$CLUSTER"
+          kubectl --context "kind-$CLUSTER" get storageclass standard
+      - name: Build and load image
+        run: |
+          docker build -t microservice-quality-lab:local .
+          kind load docker-image microservice-quality-lab:local --name "$CLUSTER"
+      - name: Deploy to isolated namespace
+        run: |
+          kubectl --context "kind-$CLUSTER" apply -f deploy/kubernetes.yaml
+          for svc in inventory order gateway; do
+            kubectl --context "kind-$CLUSTER" -n microservice-quality-lab rollout status "deployment/$svc" --timeout=180s
+          done
+      - name: Full deployment-compatible integration matrix (217 case IDs)
+        run: python run_deployment.py --mode kind --context "kind-$CLUSTER" --output runs/kind-matrix
+      - name: Render matrix evidence
+        if: always()
+        run: |
+          if test -f runs/kind-matrix/report.json; then python render_report.py runs/kind-matrix/report.json --output runs/kind-matrix/index.html; fi
+      - name: Capture pod evidence
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p runs/kind-matrix
+          kubectl --context "kind-$CLUSTER" -n microservice-quality-lab get pods,pvc,services -o wide > runs/kind-matrix/resources.txt || true
+          for svc in inventory order gateway; do
+            kubectl --context "kind-$CLUSTER" -n microservice-quality-lab logs "deployment/$svc" > "runs/kind-matrix/$svc.log" 2>&1 || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: microservice-kind-integration
+          path: runs/kind-matrix/
+      - name: Delete only dedicated kind cluster
+        if: always()
+        run: kind delete cluster --name "$CLUSTER"

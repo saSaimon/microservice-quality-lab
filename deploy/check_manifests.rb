@@ -29,16 +29,23 @@ checks["kube_three_disposable_service_pairs"] = deployments.size == 3 && service
     tmpl["metadata"]["labels"] == svc["spec"]["selector"] && svc["spec"]["ports"][0]["targetPort"] == port &&
     !svc["spec"].key?("type") && !svc["spec"].key?("externalIPs")
 end
+claims=k8s.select { |x| x["kind"]=="PersistentVolumeClaim" }
+checks["kube_independent_persistent_claims"] = claims.map { |x| x["metadata"]["name"] }.sort == %w[inventory-data order-data] &&
+  deployments.select { |d| d["metadata"]["name"] != "gateway" }.all? do |dep|
+    dep["spec"]["strategy"]["type"]=="Recreate" && dep["spec"]["template"]["spec"]["volumes"][0]["persistentVolumeClaim"]["claimName"] == dep["metadata"]["name"]+"-data"
+  end
 checks["kube_probes_and_local_image"] = deployments.all? do |dep|
   c = dep["spec"]["template"]["spec"]["containers"][0]
   c["readinessProbe"]["httpGet"]["path"] == "/ready" && c["livenessProbe"]["httpGet"]["path"] == "/health" &&
     c["imagePullPolicy"] == "Never"
 end
-steps = workflow.fetch("jobs").fetch("compose-smoke").fetch("steps")
+steps = workflow.fetch("jobs").fetch("compose-integration").fetch("steps")
 commands = steps.map { |s| s["run"] }.compact.join("\n")
-checks["hosted_compose_smoke_command"] = commands.include?("docker compose -p microservice-ci up --build -d --wait") &&
-  commands.include?("docker compose -p microservice-ci exec -T gateway python -m deploy.compose_smoke") &&
-  commands.include?("docker compose -p microservice-ci down -v")
+checks["hosted_compose_smoke_command"] = commands.include?('docker compose -p "$PROJECT" up --build -d --wait') &&
+  commands.include?('docker compose -p "$PROJECT" exec -T gateway python -m deploy.compose_smoke') &&
+  commands.include?('docker compose -p "$PROJECT" down -v') && commands.include?('run_deployment.py --mode compose')
+kcommands=workflow.fetch("jobs").fetch("kind-integration").fetch("steps").map { |x| x["run"] }.compact.join("\n")
+checks["hosted_kind_matrix_and_cleanup"] = kcommands.include?('kind create cluster --name "$CLUSTER"') && kcommands.include?('run_deployment.py --mode kind') && kcommands.include?('kind delete cluster --name "$CLUSTER"')
 result={ "timestamp_utc"=>Time.now.utc.iso8601,"scope"=>"Ruby YAML parse and structural assertions only; no Docker, kubectl, kind or hosted execution.","checks"=>checks,"gate"=>checks.values.all? ? "PASS" : "BLOCKED" }
 puts JSON.pretty_generate(result)
 exit(checks.values.all? ? 0 : 1)

@@ -3,6 +3,30 @@ kind: Namespace
 metadata:
   name: microservice-quality-lab
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: inventory-data
+  namespace: microservice-quality-lab
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: order-data
+  namespace: microservice-quality-lab
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 64Mi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -10,6 +34,8 @@ metadata:
   namespace: microservice-quality-lab
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels: {app: inventory}
   template:
@@ -35,7 +61,8 @@ spec:
             periodSeconds: 5
       volumes:
         - name: data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: inventory-data
 ---
 apiVersion: v1
 kind: Service
@@ -54,6 +81,8 @@ metadata:
   namespace: microservice-quality-lab
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels: {app: order}
   template:
@@ -79,7 +108,8 @@ spec:
             periodSeconds: 5
       volumes:
         - name: data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: order-data
 ---
 apiVersion: v1
 kind: Service
@@ -98,6 +128,8 @@ metadata:
   namespace: microservice-quality-lab
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels: {app: gateway}
   template:

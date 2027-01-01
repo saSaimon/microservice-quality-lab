@@ -54,15 +54,16 @@ On a machine with Docker Compose, use a dedicated disposable project:
 
 ```bash
 docker compose -p microservice-qa-demo up --build -d --wait
+python3.15 run_deployment.py --mode compose --project microservice-qa-demo --output runs/compose-full
 docker compose -p microservice-qa-demo exec -T gateway python -m deploy.compose_smoke
-docker compose -p microservice-qa-demo down
+docker compose -p microservice-qa-demo down -v
 ```
 
-The smoke runs from the gateway container using actual service DNS. The manifests were parsed as YAML and checked with ten local structural assertions ([static evidence](evidence/deployment-static.json)); this is not Docker/cluster validation. The smoke script itself was **verified against local standalone subprocesses** with six passed checks and ten HTTP calls; this is [local-smoke.json](evidence/local-smoke.json), **not a Docker execution result**. [Hosted CI run 53056178211](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53056178211) completed successfully for both standalone runtimes and actual Compose. The separate [Docker smoke artifact](evidence/hosted-compose-53056178211.json) records 6/6 checks and 10 actual HTTP calls from the gateway container over service DNS; it is not the full 225-case matrix inside containers.
+The smoke runs from the gateway container using actual service DNS. The manifests were parsed as YAML and checked with twelve local structural assertions ([static evidence](evidence/deployment-static-full.json)); this is not Docker/cluster validation. The smoke script itself was **verified against local standalone subprocesses** with six passed checks and ten HTTP calls; this is [local-smoke.json](evidence/local-smoke.json), **not a Docker execution result**. [Hosted CI run 53056178211](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53056178211) completed successfully for both standalone runtimes and actual Compose. The separate [Docker smoke artifact](evidence/hosted-compose-53056178211.json) records 6/6 checks and 10 actual HTTP calls from the gateway container over service DNS; it is not the full 225-case matrix inside containers.
 
 ## Kubernetes learning deployment (hosted disposable smoke executed)
 
-[deploy/kubernetes.yaml](deploy/kubernetes.yaml) defines a dedicated namespace, single-replica deployments and ClusterIP services, separate disposable emptyDir state, liveness and readiness probes. Local kubectl/kind are unavailable. The manifests are not a production deployment and require an isolated disposable kind cluster and loaded local image. Example setup only:
+[deploy/kubernetes.yaml](deploy/kubernetes.yaml) defines a dedicated namespace, single-replica deployments and ClusterIP services, separate disposable ReadWriteOnce PVCs (kind standard storage class) and liveness/readiness probes. Recreate strategy and PVCs preserve SQLite data across the tested dependency scale-down/scale-up. This is a local-learning namespace, not a production deployment. Local kubectl/kind are unavailable. The manifests are not a production deployment and require an isolated disposable kind cluster and loaded local image. Example setup only:
 
 ```bash
 docker build -t microservice-quality-lab:local .
@@ -72,10 +73,25 @@ kubectl --context kind-microservice-qa-demo apply -f deploy/kubernetes.yaml
 kubectl --context kind-microservice-qa-demo -n microservice-quality-lab rollout status deployment/inventory
 kubectl --context kind-microservice-qa-demo -n microservice-quality-lab rollout status deployment/order
 kubectl --context kind-microservice-qa-demo -n microservice-quality-lab rollout status deployment/gateway
-kubectl --context kind-microservice-qa-demo -n microservice-quality-lab exec deployment/gateway -- python -m deploy.compose_smoke
+python3.15 run_deployment.py --mode kind --context kind-microservice-qa-demo --output runs/kind-full
+kind delete cluster --name microservice-qa-demo
 ```
 
 These commands were not run on the local Mac. A separate [hosted kind smoke 53056401874](https://github.com/saSaimon/microservice-quality-lab/actions/runs/53056401874) actually created an isolated disposable cluster, loaded the synthetic image, observed all three deployments ready and ran 6/6 in-pod DNS/HTTP checks (10 client steps) before deleting that cluster. [Ready evidence](evidence/hosted-kind-53056401874-ready.txt) · [Actual smoke artifact](evidence/hosted-kind-53056401874.json). This is a narrow learning smoke, not a full 225-case cluster matrix, production deployment, or prior professional Kubernetes operation.
+
+## Full deployment integration adapter
+
+The original 225-case catalogue is reused rather than duplicated. **217 case IDs are deployable** (auth, validation, stock, cancellation, dependency timeout/compensation, concurrency, actual dependency stop/restart and internal boundary tests); 8 separate intentional service-mutation cases remain in the local standalone runner (MSQ-218 through MSQ-225). They are not scheduled or presented as container passes. Compose/kind reports contain a 217-case JUnit and explicit excluded ID list.
+
+The adapter executes actual source requests using a fixed service-name probe inside the gateway container/pod; it independently reads SQLite data through read-only CLI inspectors inside each owning service. It refuses non-fresh deployment state and only accepts dedicated microservice-ci-* or microservice-qa-* project/context names. Recovery checks persisted state after actual dependency restart and before retry; no mutation or external service is involved.
+
+The full external protocol was verified locally against real isolated **subprocesses** using local bridge mode: 217/217 PASS, 432 actual HTTP calls and all final state invariants true. This verifies CLI/probe/oracle logic, not deployment runtime support.
+
+```bash
+python3.15 run_deployment.py --mode local-bridge --output runs/bridge
+```
+
+[Actual local adapter evidence](evidence/deployment-local-bridge/index.html) · [JSON](evidence/deployment-local-bridge/report.json) · [Junit](evidence/deployment-local-bridge/junit.xml). Compose and kind actual full results remain pending hosted execution.
 
 ## Evidence and limitations
 

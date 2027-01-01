@@ -51,6 +51,8 @@ class Cluster:
     def __exit__(self,*_):
         for name in ("gateway","order","inventory"):self.stop(name)
 def request(cluster,service,method,path,token,body=None,key=None,headers=None,raw=None):
+    if hasattr(cluster,"request"):
+        return cluster.request(service,method,path,token,body,key,headers,raw)
     h={"Content-Type":"application/json"}
     if token is not None:h["Authorization"]="Bearer "+token
     if key is not None:h["Idempotency-Key"]=key
@@ -63,6 +65,7 @@ def request(cluster,service,method,path,token,body=None,key=None,headers=None,ra
         return {"service":service,"method":method,"path":path,"status":response.status,"body":json.loads(response.read()),"content_type":response.getheader("Content-Type"),"elapsed_ms":round((time.perf_counter()-start)*1000,3)}
     finally:conn.close()
 def snapshot(cluster):
+    if hasattr(cluster,"snapshot"):return cluster.snapshot()
     def read(path,table,key):
         with sqlite3.connect(path.as_uri()+"?mode=ro",uri=True) as db:
             db.row_factory=sqlite3.Row
@@ -124,8 +127,8 @@ def recovery(cluster,case):
     try:
         trace.append(request(cluster,"gateway","GET","/ready",None))
         trace.append(request(cluster,"gateway","POST","/orders","alpha-manager",{"sku":"LAMP","quantity":1,"customer":"Recovery"},case["id"]))
-        unchanged=snapshot(cluster)==before
     finally:cluster.start(dep)
+    unchanged=snapshot(cluster)==before
     trace.append(request(cluster,"gateway","GET","/ready",None))
     trace.append(request(cluster,"gateway","POST","/orders","alpha-manager",{"sku":"LAMP","quantity":1,"customer":"Recovery"},case["id"]))
     actual=snapshot(cluster);expected=copy.deepcopy(before)
@@ -189,19 +192,21 @@ def mutant(case,tmp):
             return {"checks":checks,"product_verdict":"PASS" if all(checks.values()) else "FAIL","trace":calls,"actual_delta":changed(before,actual),"expected_delta":changed(before,expected)}
     clean=exercise("none");fault=exercise(case["mutation"])
     return {"clean":clean,"mutant":fault},{"clean_control":clean["product_verdict"]=="PASS","mutation_detected":fault["product_verdict"]=="FAIL"},len(clean["trace"])+len(fault["trace"])
+def run_case(cluster,case,tmp):
+    start=time.perf_counter()
+    try:
+        actual,checks,n=scenario(cluster,case) if case["kind"]=="scenario" else recovery(cluster,case) if case["kind"]=="recovery" else concurrent_case(cluster,case) if case["kind"]=="concurrency" else mutant(case,tmp)
+        verdict="PASS" if all(checks.values()) else "FAIL"
+    except Exception as err:
+        actual={"error":type(err).__name__,"detail":str(err)};checks={"execution":False};n=0;verdict="ERROR"
+    return {"id":case["id"],"group":case["group"],"title":case["title"],"kind":case["kind"],"actual":actual,"checks":checks,"verdict":verdict,"actual_client_http_calls":n,"elapsed_ms":round((time.perf_counter()-start)*1000,3)}
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--output",type=Path,default=ROOT/"runs/latest");a=p.parse_args();a.output.mkdir(parents=True,exist_ok=True)
     rows=[]
     with tempfile.TemporaryDirectory(prefix="microservice-qa-") as tmp:
         with Cluster(Path(tmp)/"main") as cluster:
             for case in FIXTURE:
-                start=time.perf_counter()
-                try:
-                    actual,checks,n=scenario(cluster,case) if case["kind"]=="scenario" else recovery(cluster,case) if case["kind"]=="recovery" else concurrent_case(cluster,case) if case["kind"]=="concurrency" else mutant(case,tmp)
-                    verdict="PASS" if all(checks.values()) else "FAIL"
-                except Exception as err:
-                    actual={"error":type(err).__name__,"detail":str(err)};checks={"execution":False};n=0;verdict="ERROR"
-                rows.append({"id":case["id"],"group":case["group"],"title":case["title"],"kind":case["kind"],"actual":actual,"checks":checks,"verdict":verdict,"actual_client_http_calls":n,"elapsed_ms":round((time.perf_counter()-start)*1000,3)})
+                rows.append(run_case(cluster,case,tmp))
             final_state=snapshot(cluster);final_checks=invariant(final_state)
         # Copy only synthetic subprocess logs for reproducibility; do not expose temporary DBs.
         import shutil
